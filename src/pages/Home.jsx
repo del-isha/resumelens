@@ -1,183 +1,242 @@
-import { useRef, useState, useEffect } from 'react'
+import { useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
+import { useDispatch } from 'react-redux'
 import ScoreRing from '../components/ScoreRing'
-import { analyzeResume } from '../hooks/useKeywordMatch'
-import { useLocalHistory } from '../hooks/useLocalHistory'
+import { analyzeResume } from '../utils/keywordAnalysis'
+import { extractTextFromPdf } from '../utils/pdfExtractor'
+import { useAnalysis } from '../context/AnalysisContext'
+import { useAuth } from '../context/AuthContext'
+import { addAnalysis } from '../store/historySlice'
 import styles from './Home.module.css'
-import SignInModal from '../components/SignInModal'
+
+const MAX_FILE_BYTES = 5 * 1024 * 1024
+
+function getResumeFileKind(file) {
+  const name = file.name.toLowerCase()
+  const type = file.type
+
+  if (name.endsWith('.txt') || type === 'text/plain') return 'txt'
+  if (name.endsWith('.pdf') || type === 'application/pdf') return 'pdf'
+  if (
+    name.endsWith('.docx') ||
+    type ===
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+  ) {
+    return 'docx'
+  }
+
+  return null
+}
+
+function validateResumeFile(file) {
+  if (!file) {
+    return { ok: false, message: 'Choose a resume file to upload.' }
+  }
+
+  if (file.size > MAX_FILE_BYTES) {
+    return {
+      ok: false,
+      message: 'That file is too large. The maximum size is 5MB.',
+    }
+  }
+
+  if (!getResumeFileKind(file)) {
+    return {
+      ok: false,
+      message:
+        'That file type is not supported. Please upload a PDF, DOCX, or TXT file.',
+    }
+  }
+
+  return { ok: true }
+}
 
 export default function Home() {
   const navigate = useNavigate()
-  const { addEntry } = useLocalHistory()
+  const dispatch = useDispatch()
+  const { user } = useAuth()
+  const { setCurrentAnalysis } = useAnalysis()
   const fileRef = useRef(null)
   const [resumeName, setResumeName] = useState('')
   const [resumeText, setResumeText] = useState('')
   const [jobTitle, setJobTitle] = useState('')
   const [jobDescription, setJobDescription] = useState('')
-  const [error, setError] = useState('')
+  const [errors, setErrors] = useState([])
+  const [isDragging, setIsDragging] = useState(false)
+  const [needsTextExtract, setNeedsTextExtract] = useState(false)
+  const [isReadingFile, setIsReadingFile] = useState(false)
 
-  useEffect(() => {
-    try {
-      const raw = sessionStorage.getItem('resumelens-pending-form')
-      if (raw) {
-        const parsed = JSON.parse(raw)
-        setResumeText(parsed.resumeText || '')
-        setJobDescription(parsed.jobDescription || '')
-        setJobTitle(parsed.jobTitle || '')
-        setResumeName(parsed.resumeName || '')
-        sessionStorage.removeItem('resumelens-pending-form')
-      }
-    } catch {}
-  }, [])
-
-  function requireSignInFor(action = 'use this feature') {
-    const isAuth = localStorage.getItem('resumelens-auth') === '1'
-    if (isAuth) return true
-    // save current form state so we can restore after sign-in
-    try {
-      sessionStorage.setItem(
-        'resumelens-pending-form',
-        JSON.stringify({ resumeText, jobDescription, jobTitle, resumeName }),
-      )
-    } catch {}
-    setSignInTarget('/#analyze')
-    setShowSignInModal(true)
-    return false
-  }
-
-  async function handleFile(event) {
-    const file = event.target.files?.[0]
-    if (!file) return
-    if (file.size > 5 * 1024 * 1024) {
-      setError('Max file size is 5MB.')
-      return
-    }
-    setResumeName(file.name)
-    setError('')
-    if (file.type.startsWith('text/') || file.name.endsWith('.txt')) {
-      setResumeText(await file.text())
-    }
-  }
-
-  function handleClearResume() {
-    const ok = requireSignInFor('clear the resume')
-    if (!ok) return
-    setResumeName('')
-    setResumeText('')
-    setError('')
-    // File inputs are uncontrolled; React state cannot clear the FileList.
+  function resetFileInput() {
     if (fileRef.current) {
       fileRef.current.value = ''
     }
   }
 
-  function handleSubmit(event) {
-    event.preventDefault()
-    if (!resumeText.trim() && !jobDescription.trim()) {
-      setError('Paste resume text and a job description to analyze.')
+  async function applyResumeFile(file) {
+    const result = validateResumeFile(file)
+    if (!result.ok) {
+      setErrors([result.message])
+      resetFileInput()
       return
     }
+
+    const kind = getResumeFileKind(file)
+    setResumeName(file.name)
+    setErrors([])
+
+    if (kind === 'txt') {
+      setIsReadingFile(true)
+      try {
+        setResumeText(await file.text())
+        setNeedsTextExtract(false)
+      } catch {
+        setResumeName('')
+        setErrors([
+          'We could not read that file. Please try again or paste your resume text below.',
+        ])
+      } finally {
+        setIsReadingFile(false)
+      }
+    } else if (kind === 'pdf') {
+      setIsReadingFile(true)
+      try {
+        const text = await extractTextFromPdf(file)
+        if (text && text.trim()) {
+          setResumeText(text.trim())
+          setNeedsTextExtract(false)
+        } else {
+          setNeedsTextExtract(true)
+          setErrors([
+            "We couldn't extract usable text from this file. Paste your resume text below to continue.",
+          ])
+        }
+      } catch {
+        setNeedsTextExtract(true)
+        setErrors([
+          "We couldn't extract usable text from this file. Paste your resume text below to continue.",
+        ])
+      } finally {
+        setIsReadingFile(false)
+      }
+    } else {
+      setNeedsTextExtract(true)
+    }
+
+    resetFileInput()
+  }
+
+  const hasResumeError = errors.some(
+    (e) =>
+      e.toLowerCase().includes('resume') ||
+      e.toLowerCase().includes('extract') ||
+      e.toLowerCase().includes('pdf') ||
+      e.toLowerCase().includes('file'),
+  )
+  const hasJobError = errors.some((e) =>
+    e.toLowerCase().includes('job description'),
+  )
+
+  function handleResumeTextChange(event) {
+    setResumeText(event.target.value)
+    if (hasResumeError) {
+      setErrors((prev) =>
+        prev.filter(
+          (e) =>
+            !e.toLowerCase().includes('resume') &&
+            !e.toLowerCase().includes('extract') &&
+            !e.toLowerCase().includes('pdf') &&
+            !e.toLowerCase().includes('file'),
+        ),
+      )
+    }
+  }
+
+  function handleJobDescriptionChange(event) {
+    setJobDescription(event.target.value)
+    if (hasJobError) {
+      setErrors((prev) =>
+        prev.filter((e) => !e.toLowerCase().includes('job description')),
+      )
+    }
+  }
+
+  function clearSelectedResume() {
+    setResumeName('')
+    setNeedsTextExtract(false)
+    resetFileInput()
+  }
+
+  async function handleFileChange(event) {
+    const file = event.target.files?.[0]
+    if (!file) return
+    await applyResumeFile(file)
+  }
+
+  function handleDragOver(event) {
+    event.preventDefault()
+    setIsDragging(true)
+  }
+
+  function handleDragLeave(event) {
+    event.preventDefault()
+    setIsDragging(false)
+  }
+
+  async function handleDrop(event) {
+    event.preventDefault()
+    setIsDragging(false)
+    const file = event.dataTransfer.files?.[0]
+    if (!file) return
+    await applyResumeFile(file)
+  }
+
+  function handleSubmit(event) {
+    event.preventDefault()
+    const nextErrors = []
+
+    if (!resumeText.trim()) {
+      nextErrors.push(
+        needsTextExtract
+          ? "We couldn't extract usable text from this file. Paste your resume text below to continue."
+          : 'Resume is required. Upload a PDF or TXT file, or paste your resume text.',
+      )
+    }
+
+    if (!jobDescription.trim()) {
+      nextErrors.push(
+        'Job description is required. Paste the job details to continue.',
+      )
+    }
+
+    if (nextErrors.length) {
+      setErrors(nextErrors)
+      return
+    }
+
+    setErrors([])
     const analysis = analyzeResume({
       resumeText,
       jobDescription,
       jobTitle,
       resumeName,
     })
-
-    const isAuth = localStorage.getItem('resumelens-auth') === '1'
-    if (!isAuth) {
-      // store pending analysis and redirect to sign-in
-      try {
-        sessionStorage.setItem('resumelens-pending-analysis', JSON.stringify(analysis))
-      } catch {}
-      navigate('/signin', { state: { from: '/results' } })
-      return
+    const record = {
+      ...analysis,
+      id: crypto.randomUUID(),
+      profileId: user?.id ?? null,
+      createdAt: new Date().toISOString(),
     }
-
-    addEntry(analysis)
+    dispatch(addAnalysis(record))
+    setCurrentAnalysis(record)
     navigate('/results')
   }
 
-  function handleAnalyzeClick(e) {
-    e.preventDefault()
-    const isAuth = localStorage.getItem('resumelens-auth') === '1'
-    if (!isAuth) {
-      setSignInTarget('/#analyze')
-      setShowSignInModal(true)
-      return
-    }
-    const node = document.getElementById('analyze')
-    if (node) node.scrollIntoView({ behavior: 'smooth' })
-  }
-
-  function handleDropzoneClick(e) {
-    const ok = requireSignInFor('upload a file')
-    if (!ok) return
-    fileRef.current?.click()
-  }
-
-  function handleInputClick(e) {
-    const ok = requireSignInFor('upload a file')
-    if (!ok) e.preventDefault()
-  }
-
-  function handleFieldFocus() {
-    requireSignInFor('edit this field')
-  }
-
-  const [showSignInModal, setShowSignInModal] = useState(false)
-  const [signInTarget, setSignInTarget] = useState(null)
-
-  function handleModalClose() {
-    setShowSignInModal(false)
-    setSignInTarget(null)
-  }
-
-  function handleModalSignedIn(target) {
-    // commit pending analysis if present
-    try {
-      const raw = sessionStorage.getItem('resumelens-pending-analysis')
-      if (raw) {
-        const parsed = JSON.parse(raw)
-        addEntry(parsed)
-        sessionStorage.removeItem('resumelens-pending-analysis')
-        // go to results
-        navigate('/results')
-        return
-      }
-    } catch {}
-
-    // restore form if present
-    try {
-      const rawForm = sessionStorage.getItem('resumelens-pending-form')
-      if (rawForm) {
-        const parsed = JSON.parse(rawForm)
-        setResumeText(parsed.resumeText || '')
-        setJobDescription(parsed.jobDescription || '')
-        setJobTitle(parsed.jobTitle || '')
-        setResumeName(parsed.resumeName || '')
-        sessionStorage.removeItem('resumelens-pending-form')
-      }
-    } catch {}
-
-    // navigate or scroll depending on target
-    if (target === '/results') {
-      navigate('/results')
-    } else if (target && target.includes('#analyze')) {
-      const node = document.getElementById('analyze')
-      if (node) node.scrollIntoView({ behavior: 'smooth' })
-    } else if (target) {
-      navigate(target)
-    }
-  }
-
   return (
-    <>
     <main>
       <div className={styles.page}>
         <section className={styles.hero} aria-labelledby="hero-heading">
           <div>
-            <p className={styles.eyebrow}>AI-powered resume optimization</p>
+            <p className={styles.eyebrow}>ATS-focused resume optimization</p>
             <h1 id="hero-heading">
               Make your resume <span className={styles.accent}>match the job.</span>
             </h1>
@@ -186,9 +245,9 @@ export default function Home() {
               keyword analysis and actionable recommendations.
             </p>
             <div className={styles.heroActions}>
-              <button type="button" className={styles.primary} onClick={handleAnalyzeClick}>
+              <a className={styles.primary} href="#analyze">
                 Analyze My Resume
-              </button>
+              </a>
               <a className={styles.secondary} href="#how-it-works">
                 See How It Works
               </a>
@@ -223,52 +282,67 @@ export default function Home() {
         <section id="analyze" aria-labelledby="analyze-heading">
           <h1 id="analyze-heading">Analyze Resume</h1>
           <p className={styles.lede}>
-            Upload your resume and the target job description to get AI-powered
-            feedback.
+            Upload your resume and the target job description to get instant
+            keyword feedback.
           </p>
           <form className={styles.form} onSubmit={handleSubmit}>
             <article className={styles.card}>
-              <div className={styles.cardHeading}>
-                <h2>
-                  <span className={styles.icon} aria-hidden="true">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
-                      <path
-                        d="M7 3h7l5 5v13a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z"
-                        stroke="currentColor"
-                        strokeWidth="2"
-                      />
-                      <path d="M14 3v6h6" stroke="currentColor" strokeWidth="2" />
-                    </svg>
-                  </span>
-                  Your Resume
-                </h2>
-                <button
-                  type="button"
-                  className={styles.clear}
-                  onClick={handleClearResume}
-                  disabled={!resumeName && !resumeText}
-                >
-                  Clear resume
-                </button>
-              </div>
+              <h2>
+                <span className={styles.icon} aria-hidden="true">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
+                    <path
+                      d="M7 3h7l5 5v13a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                    />
+                    <path d="M14 3v6h6" stroke="currentColor" strokeWidth="2" />
+                  </svg>
+                </span>
+                Your Resume
+              </h2>
               <button
                 type="button"
-                className={styles.dropzone}
-                onClick={handleDropzoneClick}
+                className={`${styles.dropzone} ${isDragging ? styles.dropzoneActive : ''}`}
+                onClick={() => fileRef.current?.click()}
+                onDragOver={handleDragOver}
+                onDragLeave={handleDragLeave}
+                onDrop={handleDrop}
+                disabled={isReadingFile}
               >
                 <strong>
                   {resumeName || 'Drag & drop your file here'}
                 </strong>
-                <small>Supported formats: PDF, DOCX, TXT. Max file size 5MB.</small>
+                <small>
+                  {isReadingFile
+                    ? 'Reading file…'
+                    : 'Supported formats: PDF, DOCX, TXT. Max file size 5MB. PDF and TXT are read automatically; paste DOCX text below.'}
+                </small>
               </button>
               <input
                 ref={fileRef}
+                id="resume-file"
                 className={styles.fileInput}
                 type="file"
-                accept=".pdf,.doc,.docx,.txt"
-                onChange={handleFile}
-                onClick={handleInputClick}
+                accept=".pdf,.docx,.txt,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain"
+                aria-label="Upload resume file"
+                onChange={handleFileChange}
               />
+              {resumeName ? (
+                <button
+                  type="button"
+                  className={styles.clearFile}
+                  onClick={clearSelectedResume}
+                >
+                  Remove file
+                </button>
+              ) : null}
+              {needsTextExtract ? (
+                <p className={styles.extractNote}>
+                  {resumeName.toLowerCase().endsWith('.docx')
+                    ? 'DOCX text extraction is not currently supported. Paste your resume text below to continue.'
+                    : "We couldn't extract usable text from this file. Paste your resume text below to continue."}
+                </p>
+              ) : null}
               <p className={styles.divider}>OR PASTE TEXT</p>
               <label className={styles.label} htmlFor="resume-text">
                 Resume text
@@ -278,8 +352,8 @@ export default function Home() {
                 className={styles.textarea}
                 placeholder="Paste your resume text here..."
                 value={resumeText}
-                onChange={(event) => setResumeText(event.target.value)}
-                onFocus={handleFieldFocus}
+                onChange={handleResumeTextChange}
+                aria-invalid={hasResumeError}
               />
             </article>
 
@@ -305,7 +379,6 @@ export default function Home() {
                 placeholder="e.g. Senior Product Designer"
                 value={jobTitle}
                 onChange={(event) => setJobTitle(event.target.value)}
-                onFocus={handleFieldFocus}
               />
               <label className={`${styles.label} ${styles.spacedLabel}`} htmlFor="job-details">
                 Job Details
@@ -315,18 +388,24 @@ export default function Home() {
                 className={styles.textarea}
                 placeholder="Paste the full job description here..."
                 value={jobDescription}
-                onChange={(event) => setJobDescription(event.target.value)}
-                onFocus={handleFieldFocus}
+                onChange={handleJobDescriptionChange}
+                aria-invalid={hasJobError}
               />
             </article>
-            {error ? (
-              <p className={styles.error} role="alert">
-                {error}
-              </p>
+            {errors.length ? (
+              <div className={styles.error} role="alert">
+                {errors.map((message) => (
+                  <p key={message}>{message}</p>
+                ))}
+              </div>
             ) : null}
             <div className={styles.submitRow}>
-              <button className={styles.submit} type="submit">
-                Analyze Resume
+              <button
+                className={styles.submit}
+                type="submit"
+                disabled={isReadingFile}
+              >
+                {isReadingFile ? 'Reading file…' : 'Analyze Resume'}
               </button>
             </div>
           </form>
@@ -357,12 +436,5 @@ export default function Home() {
         </section>
       </div>
     </main>
-    <SignInModal
-      open={showSignInModal}
-      onClose={handleModalClose}
-      onSignedIn={handleModalSignedIn}
-      target={signInTarget}
-    />
-    </>
   )
 }

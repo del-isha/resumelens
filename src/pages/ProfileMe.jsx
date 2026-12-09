@@ -1,25 +1,34 @@
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import styles from './Profile.module.css'
 
 export default function ProfileMe() {
   const navigate = useNavigate()
-  const [user, setUser] = useState(null)
-  const [name, setName] = useState('')
-  const [email, setEmail] = useState('')
-  const [password, setPassword] = useState('')
-
-  useEffect(() => {
+  const [user, setUser] = useState(() => {
     try {
       const raw = localStorage.getItem('resumelens-user')
-      if (raw) {
-        const parsed = JSON.parse(raw)
-        setUser(parsed)
-        setName(parsed.name || '')
-        setEmail(parsed.email || '')
-      }
-    } catch {}
-  }, [])
+      return raw ? JSON.parse(raw) : null
+    } catch {
+      return null
+    }
+  })
+  const [name, setName] = useState(() => {
+    try {
+      const raw = localStorage.getItem('resumelens-user')
+      return raw ? JSON.parse(raw).name || '' : ''
+    } catch {
+      return ''
+    }
+  })
+  const [email, setEmail] = useState(() => {
+    try {
+      const raw = localStorage.getItem('resumelens-user')
+      return raw ? JSON.parse(raw).email || '' : ''
+    } catch {
+      return ''
+    }
+  })
+  const [password, setPassword] = useState('')
 
   function handleSignIn(e) {
     e?.preventDefault()

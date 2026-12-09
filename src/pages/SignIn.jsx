@@ -38,7 +38,7 @@ export default function SignIn() {
     navigate(from, { replace: true })
   }
 
-  const [demoId, setDemoId] = useState('demo-student')
+  const [demoId, _setDemoId] = useState('demo-student')
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')

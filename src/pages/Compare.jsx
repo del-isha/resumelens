@@ -1,19 +1,30 @@
 import { Link } from 'react-router-dom'
+import { useSelector } from 'react-redux'
 import ScoreRing from '../components/ScoreRing'
-import { useLocalHistory } from '../hooks/useLocalHistory'
+import { useAnalysis } from '../context/AnalysisContext'
+import { useAuth } from '../context/AuthContext'
+import { selectHistoryByProfile } from '../store/historySlice'
 import styles from './Compare.module.css'
 
 export default function Compare() {
-  const { entries } = useLocalHistory()
+  const { user } = useAuth()
+  const entries = useSelector((state) => selectHistoryByProfile(state, user?.id))
   const versionB = entries[0]
   const versionA = entries[1]
 
   if (!versionB) {
     return (
       <main className={styles.page}>
-        <h1>Compare Versions</h1>
-        <p>Run at least one analysis to compare resume versions.</p>
-        <Link to="/">Analyze Resume</Link>
+        <div className={styles.empty}>
+          <h1>No versions to compare yet</h1>
+          <p>
+            Run at least one analysis and it will appear here for a
+            side-by-side comparison.
+          </p>
+          <Link className={styles.primary} to="/">
+            Analyze Resume
+          </Link>
+        </div>
       </main>
     )
   }
@@ -73,6 +84,8 @@ export default function Compare() {
 }
 
 function VersionCard({ title, subtitle, analysis, winner, muted }) {
+  const { setCurrentAnalysis } = useAnalysis()
+
   return (
     <article className={`${styles.card} ${winner ? styles.winner : ''} ${muted ? styles.muted : ''}`}>
       <header className={styles.cardHeader}>
@@ -103,8 +116,12 @@ function VersionCard({ title, subtitle, analysis, winner, muted }) {
           <strong>{analysis.suggestions.length}</strong>
         </li>
       </ul>
-      <Link className={winner ? styles.primary : styles.secondary} to="/results">
-        {winner ? 'View details' : 'View details'}
+      <Link
+        className={winner ? styles.primary : styles.secondary}
+        to="/results"
+        onClick={() => setCurrentAnalysis(analysis)}
+      >
+        View details
       </Link>
     </article>
   )

@@ -48,7 +48,7 @@ export default function FetchDemo() {
     setJobDescription(job.description || '')
   }
 
-  function handleClear() {
+  function _handleClear() {
     setResumeText('')
     setResumeName('')
     setAnalysis(null)

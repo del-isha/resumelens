@@ -1,8 +1,11 @@
-import { useEffect, useRef } from 'react'
 import { Link } from 'react-router-dom'
+import { useSelector } from 'react-redux'
 import KeywordBadge from '../components/KeywordBadge'
 import ScoreRing from '../components/ScoreRing'
-import { useLocalHistory } from '../hooks/useLocalHistory'
+import { useAnalysis } from '../context/AnalysisContext'
+import { useAuth } from '../context/AuthContext'
+import { selectHistoryByProfile } from '../store/historySlice'
+import { formatDateTime } from '../utils/formatDate'
 import styles from './Results.module.css'
 
 function matchLabel(score) {
@@ -11,40 +14,27 @@ function matchLabel(score) {
   return 'Needs Work'
 }
 
-function formatDateTime(iso) {
-  const date = new Date(iso)
-  if (Number.isNaN(date.getTime())) return 'Recently analyzed'
-
-  return new Intl.DateTimeFormat('en-US', {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-  }).format(date)
-}
-
 export default function Results() {
-  const { entries, getLastAnalysis } = useLocalHistory()
-  const analysis = getLastAnalysis() ?? entries[0]
-  const resultsRef = useRef(null)
-
-  useEffect(() => {
-    if (!analysis) return
-    const node = resultsRef.current
-    if (!node) return
-    node.scrollIntoView({ behavior: 'smooth', block: 'start' })
-    node.focus({ preventScroll: true })
-  }, [analysis?.id])
+  const { user } = useAuth()
+  const { currentAnalysis } = useAnalysis()
+  const entries = useSelector((state) => selectHistoryByProfile(state, user?.id))
+  const isCurrentMatchingProfile =
+    currentAnalysis && (currentAnalysis.profileId ?? null) === (user?.id ?? null)
+  const analysis = isCurrentMatchingProfile ? currentAnalysis : entries[0]
 
   if (!analysis) {
     return (
       <main className={styles.page}>
-        <h1>Analysis Results</h1>
-        <p>No scan yet. Upload a resume to see your ATS match dashboard.</p>
-        <p>
-          <Link to="/">Analyze Resume</Link>
-        </p>
+        <div className={styles.empty}>
+          <h1>No analysis yet</h1>
+          <p>
+            Upload a resume and paste a job description to see your ATS match
+            dashboard.
+          </p>
+          <Link className={styles.primary} to="/">
+            Analyze Resume
+          </Link>
+        </div>
       </main>
     )
   }
@@ -52,17 +42,19 @@ export default function Results() {
   return (
     <main className={styles.page}>
       <header className={styles.heading}>
-        <h1 ref={resultsRef} id="results" tabIndex={-1}>
-          Resume Analysis
-        </h1>
+        <h1>Resume Analysis</h1>
         <p>Reviewing your resume against “{analysis.jobTitle}”.</p>
         <ul className={styles.meta}>
           <li>{analysis.resumeName}</li>
           <li>{analysis.jobTitle}</li>
           <li>
-            <time dateTime={analysis.createdAt ?? new Date().toISOString()}>
-              {formatDateTime(analysis.createdAt ?? new Date().toISOString())}
-            </time>
+            {analysis.createdAt ? (
+              <time dateTime={analysis.createdAt}>
+                {formatDateTime(analysis.createdAt)}
+              </time>
+            ) : (
+              'Recently analyzed'
+            )}
           </li>
         </ul>
       </header>
